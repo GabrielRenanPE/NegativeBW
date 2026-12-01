@@ -13,7 +13,7 @@ No CachyOS usado no teste, os cabeçalhos vieram do pacote `kwin` e o ECM do pac
 
 ## Baixar e instalar
 
-Baixe o [código-fonte da versão 0.1.0](https://github.com/GabrielRenanPE/NegativeBW/archive/refs/tags/v0.1.0.tar.gz) ou clone o repositório.
+Baixe o [código-fonte da versão mais recente](https://github.com/GabrielRenanPE/NegativeBW/releases/latest) ou clone o repositório.
 
 ```bash
 git clone https://github.com/GabrielRenanPE/NegativeBW.git
@@ -42,11 +42,11 @@ Se a chamada retornar `b false`, confirme se o plug-in foi instalado no diretór
 
 Para desativar, desmarque a opção em **Efeitos da área de trabalho** e aplique. Para remover o plug-in após desativá-lo, consulte `build/install_manifest.txt` e remova o arquivo `contrastcursor.so` no caminho listado.
 
-## Limitações
+## Tela cheia e capturas
 
+- Quando o KWin encontra uma cena candidata à apresentação direta (direct scanout), o NegativeBW usa o cursor padrão naquele monitor. A decisão final continua com o KWin e o driver. Nos demais monitores, a inversão ocorre normalmente sobre o conteúdo composto.
+- Nas capturas e gravações do KWin, a opção de incluir o ponteiro controla a presença do cursor padrão. A inversão é aplicada à imagem exibida no monitor.
 - A tela de bloqueio usa o cursor padrão.
-- Enquanto desenha o cursor invertido, o efeito desativa a apresentação direta de janelas em tela cheia (direct scanout).
-- O cursor pode aparecer em capturas que incluam os efeitos da composição da tela.
 
 ## Licença
 

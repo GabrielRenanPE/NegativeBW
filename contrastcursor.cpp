@@ -1,17 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <kwin/compositor.h>
+#include <kwin/core/backendoutput.h>
+#include <kwin/core/outputlayer.h>
+#include <kwin/core/renderbackend.h>
 #include <kwin/core/rendertarget.h>
 #include <kwin/core/renderviewport.h>
 #include <kwin/cursor.h>
 #include <kwin/cursorsource.h>
 #include <kwin/effect/effect.h>
 #include <kwin/effect/effecthandler.h>
+#include <kwin/main.h>
 #include <kwin/opengl/glshader.h>
 #include <kwin/opengl/glshadermanager.h>
 #include <kwin/opengl/gltexture.h>
+#include <kwin/scene/scene.h>
+#include <kwin/scene/workspacescene.h>
 
 #include <QPainter>
 #include <QTimer>
+
+#include <algorithm>
+#include <optional>
+#include <unordered_map>
 
 namespace KWin
 {
@@ -22,20 +33,17 @@ public:
     ContrastCursor()
     {
         auto *cursors = Cursors::self();
+        m_viewRemoved = connect(kwinApp()->scene(), &Scene::viewRemoved, this, [this](RenderView *view) {
+            // Removing the exclusion view also emits viewRemoved. Extract its owner first.
+            auto removedView = m_cursorViews.extract(view);
+        });
         m_refresh.setSingleShot(true);
         connect(&m_refresh, &QTimer::timeout, this, &ContrastCursor::refreshImage);
         connect(cursors, &Cursors::currentCursorChanged, this, [this] { m_refresh.start(0); });
-        connect(cursors, &Cursors::hiddenChanged, this, [this] {
-            if (!m_changingVisibility) {
-                m_refresh.start(0);
-            }
-        });
+        connect(cursors, &Cursors::hiddenChanged, this, [this] { m_refresh.start(0); });
         connect(cursors, &Cursors::positionChanged, this, [this](Cursor *cursor, const QPointF &) {
             if (cursor == Cursors::self()->currentCursor()) {
                 updateGeometry();
-                if (!m_replacesCursor) {
-                    m_refresh.start(0);
-                }
             }
         });
         connect(effects, &EffectsHandler::screenLockingChanged, this, [this](bool) {
@@ -46,26 +54,58 @@ public:
 
     ~ContrastCursor() override
     {
-        if (m_replacesCursor) {
-            effects->showCursor();
-        }
-        effects->addRepaint(m_geometry.toAlignedRect());
+        clearOutputView();
+        disconnect(m_viewRemoved);
+        repaintDisplays(m_geometry.toAlignedRect());
     }
 
     bool isActive() const override
     {
-        return m_replacesCursor;
+        return !m_image.isNull() && !Cursors::self()->isCursorHidden() && !effects->isScreenLocked();
     }
 
     bool blocksDirectScanout() const override
     {
-        return m_replacesCursor;
+        return m_outputView != nullptr;
     }
 
     int requestedEffectChainPosition() const override
     {
         // Draw after effects that transform or recolor the scene.
         return -100;
+    }
+
+    void prePaintScreen(ScreenPrePaintData &data) override
+    {
+        effects->prePaintScreen(data);
+
+        auto *view = qobject_cast<SceneView *>(data.view);
+        if (!view || !view->backendOutput() || !m_geometry.intersects(view->viewport())) {
+            return;
+        }
+
+        // Erase any inversion left in a reused compositing buffer when plane selection changes.
+        data.paint |= m_geometry.toAlignedRect();
+        if (canScanOutScene(view)) {
+            return;
+        }
+
+        auto [cursorView, inserted] = m_cursorViews.try_emplace(view);
+        if (inserted) {
+            cursorView->second = std::make_unique<ItemTreeView>(
+                view, kwinApp()->scene()->cursorItem(), view->logicalOutput(), nullptr, nullptr);
+        }
+        m_outputView = view;
+        m_cursorView = cursorView->second.get();
+        // Suppress the native cursor only in this display pass. Capture views still use
+        // KWin's own cursor and respect the capture application's cursor setting.
+        view->addExclusiveView(m_cursorView);
+    }
+
+    void postPaintScreen() override
+    {
+        clearOutputView();
+        effects->postPaintScreen();
     }
 
     bool paintScreen(const RenderTarget &target, const RenderViewport &viewport,
@@ -75,7 +115,7 @@ public:
             return false;
         }
 
-        if (!target.framebuffer() || !m_geometry.intersects(viewport.renderRect())) {
+        if (!m_outputView || !target.framebuffer() || !m_geometry.intersects(viewport.renderRect())) {
             return true;
         }
 
@@ -135,12 +175,54 @@ public:
     }
 
 private:
+    bool canScanOutScene(SceneView *view) const
+    {
+        auto *output = view->backendOutput();
+        if (!output->scanoutDevice()) {
+            return false;
+        }
+
+        static const auto overlayOverride = []() -> std::optional<bool> {
+            bool valid = false;
+            const int value = qEnvironmentVariableIntValue("KWIN_USE_OVERLAYS", &valid);
+            if (valid) {
+                return value == 1;
+            }
+            return std::nullopt;
+        }();
+        const bool overlaysAllowed = overlayOverride.value_or(output->recommendsOverlayUse());
+        const auto layers = Compositor::self()->backend()->compatibleOutputLayers(output);
+        const auto planeCount = std::ranges::count_if(layers, [overlaysAllowed](OutputLayer *layer) {
+            return overlaysAllowed || layer->type() != OutputLayerType::GenericLayer;
+        });
+
+        // Use KWin's own layer selection while our scanout veto is still clear.
+        // Including the scene container means the background still needs compositing.
+        auto *scene = kwinApp()->scene();
+        const auto candidates = scene->layerCandidates(planeCount);
+        return !candidates.contains(scene->containerItem())
+            && std::ranges::any_of(candidates, [scene](Item *item) {
+                return item != scene->cursorItem();
+            });
+    }
+
+    void clearOutputView()
+    {
+        if (m_outputView) {
+            m_outputView->removeExclusiveView(m_cursorView);
+            m_cursorView = nullptr;
+            m_outputView = nullptr;
+        }
+    }
+
     void refreshImage()
     {
         auto *cursors = Cursors::self();
         auto *cursor = cursors->currentCursor();
-        if (!cursor || cursor->geometry().isEmpty() || effects->isScreenLocked()) {
-            updateReplacement(false);
+        if (!cursor || cursor->geometry().isEmpty() || cursors->isCursorHidden() || effects->isScreenLocked()) {
+            m_image = QImage();
+            m_sourceKey = 0;
+            updateGeometry();
             return;
         }
 
@@ -151,18 +233,15 @@ private:
             hotspot = shape->hotspot();
         } else {
             // Client-supplied cursor surfaces are captured by KWin's cursor renderer.
-            // Restore visibility while capturing so that the cursor's children are paintable.
-            updateReplacement(false);
-            if (cursors->isCursorHidden()) {
-                return;
-            }
             const auto captured = effects->cursorImage();
             image = captured.image();
             hotspot = captured.hotSpot();
         }
 
-        if (image.isNull() || (!m_replacesCursor && cursors->isCursorHidden())) {
-            updateReplacement(false);
+        if (image.isNull()) {
+            m_image = QImage();
+            m_sourceKey = 0;
+            updateGeometry();
             return;
         }
 
@@ -177,36 +256,31 @@ private:
             m_texture.reset();
         }
         m_hotspot = hotspot;
-        updateReplacement(true);
         updateGeometry();
-        effects->addRepaint(m_geometry.toAlignedRect());
+        repaintDisplays(m_geometry.toAlignedRect());
     }
 
-    void updateReplacement(bool replace)
+    void repaintDisplays(const Rect &region)
     {
-        if (replace == m_replacesCursor) {
+        if (region.isEmpty()) {
             return;
         }
-        m_replacesCursor = replace;
-        // The timer coalesces source updates. Ignore the visibility change we caused.
-        m_changingVisibility = true;
-        if (replace) {
-            effects->hideCursor();
-        } else {
-            effects->showCursor();
-            updateGeometry();
+        auto *scene = kwinApp()->scene();
+        for (auto *view : scene->sceneViews()) {
+            if (view->backendOutput()) {
+                scene->addLogicalRepaint(view, region);
+            }
         }
-        m_changingVisibility = false;
     }
 
     void updateGeometry()
     {
-        const RectF next = m_replacesCursor
-            ? RectF(effects->cursorPos() - m_hotspot, m_image.deviceIndependentSize())
-            : RectF();
+        const RectF next = m_image.isNull()
+            ? RectF()
+            : RectF(effects->cursorPos() - m_hotspot, m_image.deviceIndependentSize());
         if (m_geometry != next) {
-            effects->addRepaint(m_geometry.toAlignedRect());
-            effects->addRepaint(next.toAlignedRect());
+            repaintDisplays(m_geometry.toAlignedRect());
+            repaintDisplays(next.toAlignedRect());
             m_geometry = next;
         }
     }
@@ -217,8 +291,10 @@ private:
     QPointF m_hotspot;
     RectF m_geometry;
     std::unique_ptr<GLTexture> m_texture;
-    bool m_replacesCursor = false;
-    bool m_changingVisibility = false;
+    SceneView *m_outputView = nullptr;
+    ItemTreeView *m_cursorView = nullptr;
+    std::unordered_map<RenderView *, std::unique_ptr<ItemTreeView>> m_cursorViews;
+    QMetaObject::Connection m_viewRemoved;
 };
 
 KWIN_EFFECT_FACTORY_SUPPORTED(ContrastCursor, "metadata.json",
