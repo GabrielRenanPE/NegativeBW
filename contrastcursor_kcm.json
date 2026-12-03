@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Name": "Always invert",
+        "Name[pt_BR]": "Sempre inverter",
+        "Name[es]": "Invertir siempre",
+        "Description": "Keep the pointer inverted in full screen. This disables direct scanout on the display while the inverted pointer is visible.",
+        "Description[pt_BR]": "Mantém o ponteiro invertido em tela cheia. Isso desativa a apresentação direta no monitor enquanto o ponteiro invertido estiver visível.",
+        "Description[es]": "Mantiene el puntero invertido en pantalla completa. Esto desactiva la presentación directa en el monitor mientras el puntero invertido esté visible."
+    }
+}

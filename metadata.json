@@ -3,9 +3,11 @@
         "Name": "NegativeBW",
         "Description": "Inverts the desktop colors underneath the pointer",
         "Description[pt_BR]": "Inverte as cores da área de trabalho sob o ponteiro",
+        "Description[es]": "Invierte los colores del escritorio debajo del puntero",
         "Category": "Accessibility",
         "EnabledByDefault": false,
         "License": "GPL-2.0-or-later",
-        "Version": "0.2.0"
-    }
+        "Version": "0.3.0"
+    },
+    "X-KDE-ConfigModule": "kwin_contrastcursor_config"
 }

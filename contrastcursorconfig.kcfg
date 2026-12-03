@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+    <kcfgfile arg="true"/>
+    <group name="Effect-contrastcursor">
+        <entry name="AlwaysInvert" type="Bool">
+            <default>false</default>
+        </entry>
+    </group>
+</kcfg>
