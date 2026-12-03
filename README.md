@@ -1,6 +1,6 @@
 # NegativeBW
 
-**Português (Brasil)** · [English](README.en.md) · [Español (Latinoamérica)](README.es-419.md)
+**Português (Brasil)** · [English](README.en.md) · [Español](README.es-419.md)
 
 NegativeBW é um efeito de acessibilidade para o KDE Plasma. Ele inverte em tempo real os pixels sob o ponteiro, preservando o formato do cursor em uso. A mesma seta pode ficar branca sobre uma área preta e preta sobre uma área branca.
 
