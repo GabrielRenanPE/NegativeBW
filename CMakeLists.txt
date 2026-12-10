@@ -14,6 +14,8 @@ find_package(KWin 6.8.3 REQUIRED)
 find_package(KF6Config REQUIRED)
 find_package(KF6KCMUtils REQUIRED)
 
+message(STATUS "NegativeBW will build for KWin ${KWin_VERSION}")
+
 add_library(contrastcursor MODULE contrastcursor.cpp)
 target_link_libraries(contrastcursor PRIVATE KWin::kwin KF6::ConfigGui)
 target_include_directories(contrastcursor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

@@ -4,6 +4,8 @@
 
 NegativeBW is an accessibility effect for KDE Plasma. It inverts the pixels under the pointer in real time while preserving the current cursor shape. A single arrow can appear white over black and black over white at the same time.
 
+Inversion follows the enlarged arrow when you shake the pointer and Plasma activates **Shake Cursor**.
+
 ![The pointer crosses a black-and-white boundary and inverts on each side.](images/negativebw-demo.png)
 
 ## What's new in 0.3.0
@@ -14,8 +16,8 @@ NegativeBW is an accessibility effect for KDE Plasma. It inverts the pixels unde
 
 ## Requirements
 
-- KDE Plasma on Wayland with KWin 6.8.3 or later and OpenGL compositing. Tested on CachyOS with KWin 6.8.3.
-- A compiler with C++23 support, CMake 3.25 or later, Extra CMake Modules (ECM), and the development files for KWin, Qt 6, and the KDE Frameworks required by KWin. Use development files that match the KWin version running in your session. A KWin update may require a rebuild.
+- KDE Plasma on Wayland with KWin 6.8.3 or later and OpenGL compositing. Tested on CachyOS with KWin 6.8.3 and 6.8.4.
+- A compiler with C++23 support, CMake 3.25 or later, Extra CMake Modules (ECM), and the development files for KWin, Qt 6, and the KDE Frameworks required by KWin. Use development files that match the KWin version running in your session. Rebuild the effect whenever the KWin version changes, including patch updates.
 
 On the CachyOS test system, the headers came from `kwin`, `kconfig`, and `kcmutils`. ECM came from `extra-cmake-modules`.
 
@@ -35,6 +37,21 @@ If you downloaded the archive, extract it, open the extracted directory, and run
 
 CMake installs the compiled effect and its configuration module in the Qt 6 plug-in directory. Plasma's **Get New Effects** dialog installs scripted effect packages.
 
+### Per-user installation
+
+Run `./rebuild.sh` from the project directory. It builds the effect and its configuration module and installs them in `${XDG_DATA_HOME:-$HOME/.local/share}/negativebw/plugins` without `sudo`. You can pass CMake options such as `-DECM_DIR=/path/to/ECM/cmake`.
+
+For the first installation, create `plasma-workspace/env/negativebw.sh` under `${XDG_CONFIG_HOME:-$HOME/.config}` with the contents below. Log out of Plasma and back in to apply the setting.
+
+```sh
+#!/bin/sh
+export QT_PLUGIN_PATH="${XDG_DATA_HOME:-$HOME/.local/share}/negativebw/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+```
+
+### After updating KWin
+
+For a per-user installation, run `./rebuild.sh` again. For a system-wide installation, add `--fresh` to the first CMake command and repeat the build and install steps. CMake reports the KWin version used for the build. If the module is still loaded or the KWin process is still running the previous version, log out of Plasma and back in.
+
 ## Enable, disable, and uninstall
 
 Open **System Settings → Desktop Effects**, enable **NegativeBW**, and click **Apply**. If System Settings was open during installation, close and reopen it.
@@ -48,7 +65,9 @@ busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s contr
 
 If the call returns `b false`, check whether the effect is already loaded and verify that the plug-in is in KWin's Qt 6 plug-in directory and was built for the running KWin version.
 
-To disable the effect, uncheck it in **Desktop Effects** and click **Apply**. To uninstall it, check `build/install_manifest.txt` and remove `contrastcursor.so` and `kwin_contrastcursor_config.so` from the listed locations.
+Run `journalctl --user -b -u plasma-kwin_wayland.service -g contrastcursor` to see messages about the effect in Plasma sessions started by systemd, including the expected version if KWin rejected an incompatible module.
+
+To disable the effect, uncheck it in **Desktop Effects** and click **Apply**. To remove a system-wide installation, check `build/install_manifest.txt` and remove `contrastcursor.so` and `kwin_contrastcursor_config.so` from the listed locations. To remove a per-user installation, delete the `negativebw` directory and the `negativebw.sh` file created during installation.
 
 ## Full screen and captures
 

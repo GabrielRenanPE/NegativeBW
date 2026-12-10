@@ -18,6 +18,7 @@
 #include <kwin/opengl/glshader.h>
 #include <kwin/opengl/glshadermanager.h>
 #include <kwin/opengl/gltexture.h>
+#include <kwin/scene/imageitem.h>
 #include <kwin/scene/item.h>
 #include <kwin/scene/scene.h>
 #include <kwin/scene/workspacescene.h>
@@ -47,7 +48,7 @@ public:
 
     bool shouldRenderItem(Item *item) const override
     {
-        return item == m_cursor || m_cursor->isAncestorOf(item);
+        return m_cursor && (item == m_cursor || m_cursor->isAncestorOf(item));
     }
 
     RectF viewport() const override { return m_view->viewport(); }
@@ -61,7 +62,7 @@ public:
 
 private:
     SceneView *const m_view;
-    Item *const m_cursor;
+    const QPointer<Item> m_cursor;
 };
 
 class ContrastCursor : public Effect
@@ -89,23 +90,23 @@ public:
 
     ~ContrastCursor() override
     {
-        repaintDisplays(m_geometry.toAlignedRect());
+        repaintDisplays(activeCursor().geometry.toAlignedRect());
     }
 
     bool isActive() const override
     {
-        return !m_image.isNull() && !Cursors::self()->isCursorHidden() && !effects->isScreenLocked();
+        return !activeCursor().geometry.isEmpty();
     }
 
     void reconfigure(ReconfigureFlags) override
     {
         m_config.load();
-        repaintDisplays(m_geometry.toAlignedRect());
+        repaintDisplays(activeCursor().geometry.toAlignedRect());
     }
 
     bool blocksDirectScanout() const override
     {
-        return !m_outputPasses.isEmpty() && m_outputPasses.back();
+        return !m_outputPasses.isEmpty() && m_outputPasses.back().view;
     }
 
     int requestedEffectChainPosition() const override
@@ -122,17 +123,21 @@ public:
         effects->prePaintScreen(data);
 
         auto *view = qobject_cast<SceneView *>(data.view);
-        if (!view || !view->backendOutput() || !view->layer() || !m_geometry.intersects(view->viewport())) {
+        if (!view || !view->backendOutput() || !view->layer()) {
+            return;
+        }
+        const auto cursor = activeCursor();
+        if (!cursor.geometry.intersects(view->viewport())) {
             return;
         }
 
         // Erase any inversion left in a reused compositing buffer when plane selection changes.
-        data.paint |= m_geometry.toAlignedRect();
+        data.paint |= cursor.geometry.toAlignedRect();
         if (!m_config.alwaysInvert() && canScanOutScene(view)) {
             return;
         }
 
-        m_outputPasses.back() = view;
+        m_outputPasses.back() = {view, cursor};
     }
 
     void postPaintScreen() override
@@ -144,13 +149,15 @@ public:
     bool paintScreen(const RenderTarget &target, const RenderViewport &viewport,
                      int mask, const Region &damage, LogicalOutput *screen) override
     {
-        const QPointer<SceneView> view = m_outputPasses.isEmpty() ? nullptr : m_outputPasses.back();
+        const auto pass = m_outputPasses.isEmpty() ? OutputPass{} : m_outputPasses.back();
+        const auto &view = pass.view;
+        const auto &cursor = pass.cursor;
         if (!view || !view->layer() || view->logicalOutput() != screen || !target.framebuffer()
-            || !m_geometry.intersects(viewport.renderRect())) {
+            || !cursor.item || !cursor.item->isVisible() || !cursor.geometry.intersects(viewport.renderRect())) {
             return effects->paintScreen(target, viewport, mask, damage, screen);
         }
 
-        const Rect deviceBounds = viewport.mapToDeviceCoordinatesAligned(m_geometry);
+        const Rect deviceBounds = viewport.mapToDeviceCoordinatesAligned(cursor.geometry);
         const Region affected = damage & deviceBounds & target.transformedRect();
         if (affected.isEmpty()) {
             return effects->paintScreen(target, viewport, mask, damage, screen);
@@ -162,24 +169,29 @@ public:
         if (!context || !primaryContext || !primaryContext->isCompatibleWith(context)) {
             return effects->paintScreen(target, viewport, mask, damage, screen);
         }
-        if (!m_texture) {
-            m_texture = GLTexture::upload(m_image);
+        auto *shakeImage = qobject_cast<ImageItem *>(cursor.item.get());
+        const QImage source = shakeImage ? shakeImage->image() : m_image;
+        if (source.isNull()) {
+            return effects->paintScreen(target, viewport, mask, damage, screen);
+        }
+        if (!m_texture || m_textureKey != source.cacheKey()) {
+            m_texture = GLTexture::upload(shakeImage ? whiteMask(source) : source);
             if (!m_texture) {
                 return effects->paintScreen(target, viewport, mask, damage, screen);
             }
+            m_textureKey = source.cacheKey();
             m_texture->setFilter(GL_LINEAR);
             m_texture->setWrapMode(GL_CLAMP_TO_EDGE);
         }
 
         auto *shaders = ShaderManager::instance();
         auto *shader = shaders->shader(ShaderTrait::MapTexture);
-        auto *cursorItem = kwinApp()->scene()->cursorItem();
-        if (!shader || !cursorItem->isVisible()) {
+        if (!shader) {
             return effects->paintScreen(target, viewport, mask, damage, screen);
         }
 
         {
-            CursorPaintFilter filter(view, cursorItem);
+            CursorPaintFilter filter(view, cursor.item);
             view->addExclusiveView(&filter);
             // Compositor::composite() sends Wayland presentation feedback
             // before postPaintScreen(). Remove the filter before paint returns.
@@ -193,7 +205,7 @@ public:
             }
         }
 
-        const Rect bounds = m_geometry.scaled(viewport.scale()).rounded();
+        const Rect bounds = cursor.geometry.scaled(viewport.scale()).rounded();
         QMatrix4x4 matrix = viewport.projectionMatrix();
         matrix.translate(bounds.x(), bounds.y());
         shaders->pushShader(shader);
@@ -232,6 +244,53 @@ public:
     }
 
 private:
+    struct CursorPaintData
+    {
+        QPointer<Item> item;
+        RectF geometry;
+    };
+
+    struct OutputPass
+    {
+        QPointer<SceneView> view;
+        CursorPaintData cursor;
+    };
+
+    CursorPaintData activeCursor() const
+    {
+        if (effects->isScreenLocked()) {
+            return {};
+        }
+        auto *scene = kwinApp()->scene();
+        if (!Cursors::self()->isCursorHidden()) {
+            return {scene->cursorItem(), m_geometry};
+        }
+
+        // Shake Cursor hides the standard pointer and puts a scaled image in the workspace overlay.
+        // Identify its private item through Qt so other overlays and hidden cursors are untouched.
+        for (auto *item : scene->overlayItem()->childItems()) {
+            if (!item->isVisible() || !item->inherits("KWin::ShakeCursorItem")) {
+                continue;
+            }
+            for (auto *child : item->childItems()) {
+                if (auto *image = qobject_cast<ImageItem *>(child); image && image->isVisible() && !image->image().isNull()) {
+                    return {image, image->mapToScene(image->rect())};
+                }
+            }
+        }
+        return {};
+    }
+
+    static QImage whiteMask(const QImage &image)
+    {
+        QImage mask = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        QPainter painter(&mask);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(QRectF(QPointF{}, mask.deviceIndependentSize()), Qt::white);
+        painter.end();
+        return mask;
+    }
+
     bool canScanOutScene(SceneView *view) const
     {
         auto *output = view->backendOutput();
@@ -295,13 +354,7 @@ private:
 
         if (m_sourceKey != image.cacheKey()) {
             m_sourceKey = image.cacheKey();
-            m_image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-            QPainter painter(&m_image);
-            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            painter.fillRect(QRectF(QPointF{}, m_image.deviceIndependentSize()), Qt::white);
-            painter.end();
-            effects->makeOpenGLContextCurrent();
-            m_texture.reset();
+            m_image = whiteMask(image);
         }
         m_hotspot = hotspot;
         updateGeometry();
@@ -340,7 +393,8 @@ private:
     QPointF m_hotspot;
     RectF m_geometry;
     std::unique_ptr<GLTexture> m_texture;
-    QList<QPointer<SceneView>> m_outputPasses;
+    qint64 m_textureKey = 0;
+    QList<OutputPass> m_outputPasses;
 };
 
 KWIN_EFFECT_FACTORY_SUPPORTED(ContrastCursor, "metadata.json",

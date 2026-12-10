@@ -4,6 +4,8 @@
 
 NegativeBW é um efeito de acessibilidade para o KDE Plasma. Ele inverte em tempo real os pixels sob o ponteiro, preservando o formato do cursor em uso. A mesma seta pode ficar branca sobre uma área preta e preta sobre uma área branca.
 
+A inversão acompanha a seta ampliada quando você sacode o ponteiro e o Plasma ativa o efeito **Shake Cursor**.
+
 ![A seta cruza a divisão entre branco e preto e inverte a cor em cada metade.](images/negativebw-demo.png)
 
 ## Novidades da versão 0.3.0
@@ -14,8 +16,8 @@ NegativeBW é um efeito de acessibilidade para o KDE Plasma. Ele inverte em temp
 
 ## Requisitos
 
-- KDE Plasma no Wayland, KWin 6.8.3 ou posterior e composição OpenGL. O efeito foi testado no CachyOS com KWin 6.8.3.
-- Compilador com suporte a C++23, CMake 3.25 ou mais recente, Extra CMake Modules (ECM) e os arquivos de desenvolvimento do KWin, Qt 6 e KDE Frameworks exigidos pelo KWin. Use os arquivos de desenvolvimento da mesma versão do KWin da sua sessão. Uma atualização do KWin pode exigir recompilação.
+- KDE Plasma no Wayland, KWin 6.8.3 ou posterior e composição OpenGL. O efeito foi testado no CachyOS com KWin 6.8.3 e 6.8.4.
+- Compilador com suporte a C++23, CMake 3.25 ou mais recente, Extra CMake Modules (ECM) e os arquivos de desenvolvimento do KWin, Qt 6 e KDE Frameworks exigidos pelo KWin. Use os arquivos de desenvolvimento da mesma versão do KWin da sua sessão. Recompile o efeito sempre que a versão do KWin mudar, inclusive em atualizações de correção.
 
 No CachyOS usado no teste, os cabeçalhos vieram dos pacotes `kwin`, `kconfig` e `kcmutils` e o ECM do pacote `extra-cmake-modules`.
 
@@ -37,6 +39,21 @@ Ao atualizar uma instalação já carregada, encerre e volte à sessão do Plasm
 
 O CMake instala o efeito e seu módulo de configuração no diretório de plug-ins do Qt 6. A instalação de efeitos pela janela **Baixar novos efeitos** do Plasma é destinada a pacotes de efeitos interpretados. O NegativeBW é um módulo nativo compilado.
 
+### Instalação para seu usuário
+
+Execute `./rebuild.sh` na pasta do projeto. O script compila o efeito e seu módulo de configuração e instala os dois em `${XDG_DATA_HOME:-$HOME/.local/share}/negativebw/plugins`, sem precisar de `sudo`. Você pode passar opções do CMake ao script, como `-DECM_DIR=/caminho/para/ECM/cmake`.
+
+Na primeira instalação, crie o arquivo `plasma-workspace/env/negativebw.sh` em `${XDG_CONFIG_HOME:-$HOME/.config}` com este conteúdo. Saia e entre na sessão do Plasma para aplicar a configuração.
+
+```sh
+#!/bin/sh
+export QT_PLUGIN_PATH="${XDG_DATA_HOME:-$HOME/.local/share}/negativebw/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+```
+
+### Depois de atualizar o KWin
+
+Para a instalação por usuário, execute novamente `./rebuild.sh`. Para a instalação do sistema, acrescente `--fresh` ao primeiro comando CMake e repita os passos de compilação e instalação. O CMake informa a versão do KWin usada na compilação. Se o módulo ainda estiver carregado ou o processo do KWin ainda for da versão antiga, saia e entre novamente no Plasma.
+
 ## Ativar, desativar e remover
 
 Abra **Configurações do Sistema → Efeitos da área de trabalho**, procure **NegativeBW**, marque a opção e aplique. Se a lista já estava aberta durante a instalação, feche e reabra as Configurações do Sistema.
@@ -50,7 +67,9 @@ busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s contr
 
 Se a chamada retornar `b false`, confirme se o plug-in foi instalado no diretório do Qt 6 usado pelo KWin e se ele foi compilado para a versão em execução. Se o efeito já estiver carregado, a chamada também pode retornar `b false`.
 
-Para desativar, desmarque a opção em **Efeitos da área de trabalho** e aplique. Para desinstalar, consulte `build/install_manifest.txt` e remova os módulos `contrastcursor.so` e `kwin_contrastcursor_config.so` nos caminhos listados.
+O comando `journalctl --user -b -u plasma-kwin_wayland.service -g contrastcursor` mostra mensagens do efeito em sessões do Plasma iniciadas pelo systemd, incluindo a versão esperada quando o KWin recusa um módulo incompatível.
+
+Para desativar, desmarque a opção em **Efeitos da área de trabalho** e aplique. Para remover uma instalação do sistema, consulte `build/install_manifest.txt` e remova os módulos `contrastcursor.so` e `kwin_contrastcursor_config.so` nos caminhos listados. Para remover uma instalação por usuário, apague a pasta `negativebw` e o arquivo `negativebw.sh` criados na instalação.
 
 ## Tela cheia e capturas
 
